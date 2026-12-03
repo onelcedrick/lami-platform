@@ -4,3 +4,4 @@
 *.bak-*
 *.backup
 *~
+.review-dumps/

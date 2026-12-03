@@ -105,7 +105,7 @@ func errNotFound(entity string) error { return simpleError(entity + " introuvabl
 
 func TestCreateOrder(t *testing.T) {
 	repo := newMockOrderRepo()
-	svc := NewOrderService(repo, nil, testCatalog())
+	svc := NewOrderService(repo, nil, testCatalog(), nil)
 
 	order, err := svc.CreateOrder(context.Background(), "user-1", shareddomain.CreateOrderRequest{
 		Items: []shareddomain.OrderItemRequest{
@@ -131,7 +131,7 @@ func TestCreateOrder(t *testing.T) {
 }
 
 func TestCreateOrderEmptyItems(t *testing.T) {
-	svc := NewOrderService(newMockOrderRepo(), nil, testCatalog())
+	svc := NewOrderService(newMockOrderRepo(), nil, testCatalog(), nil)
 	_, err := svc.CreateOrder(context.Background(), "u1", shareddomain.CreateOrderRequest{
 		Items:         []shareddomain.OrderItemRequest{},
 		PaymentMethod: "card",
@@ -143,7 +143,7 @@ func TestCreateOrderEmptyItems(t *testing.T) {
 
 func TestCancelOrder(t *testing.T) {
 	repo := newMockOrderRepo()
-	svc := NewOrderService(repo, nil, testCatalog())
+	svc := NewOrderService(repo, nil, testCatalog(), nil)
 	order, _ := svc.CreateOrder(context.Background(), "user-1", shareddomain.CreateOrderRequest{
 		Items:         []shareddomain.OrderItemRequest{{ProductID: "p1", Quantity: 1}},
 		PaymentMethod: "card",
@@ -161,7 +161,7 @@ func TestCancelOrder(t *testing.T) {
 
 func TestCancelOrderWrongUser(t *testing.T) {
 	repo := newMockOrderRepo()
-	svc := NewOrderService(repo, nil, testCatalog())
+	svc := NewOrderService(repo, nil, testCatalog(), nil)
 	order, _ := svc.CreateOrder(context.Background(), "user-1", shareddomain.CreateOrderRequest{
 		Items:         []shareddomain.OrderItemRequest{{ProductID: "p1", Quantity: 1}},
 		PaymentMethod: "card",
@@ -175,7 +175,7 @@ func TestCancelOrderWrongUser(t *testing.T) {
 
 func TestGenerateInvoiceRequiresPaid(t *testing.T) {
 	repo := newMockOrderRepo()
-	svc := NewOrderService(repo, nil, testCatalog())
+	svc := NewOrderService(repo, nil, testCatalog(), nil)
 	order, err := svc.CreateOrder(context.Background(), "user-1", shareddomain.CreateOrderRequest{
 		Items:         []shareddomain.OrderItemRequest{{ProductID: "prod-1", Quantity: 1}},
 		PaymentMethod: "mvola",
@@ -192,7 +192,7 @@ func TestGenerateInvoiceRequiresPaid(t *testing.T) {
 
 func TestConfirmPaymentPublishesPaid(t *testing.T) {
 	repo := newMockOrderRepo()
-	svc := NewOrderService(repo, nil, testCatalog())
+	svc := NewOrderService(repo, nil, testCatalog(), nil)
 	order, _ := svc.CreateOrder(context.Background(), "user-1", shareddomain.CreateOrderRequest{
 		Items:         []shareddomain.OrderItemRequest{{ProductID: "prod-1", Quantity: 1}},
 		PaymentMethod: "mvola",
@@ -211,5 +211,47 @@ func TestConfirmPaymentPublishesPaid(t *testing.T) {
 	}
 	if inv.InvoiceNumber == "" {
 		t.Fatal("invoice_number vide")
+	}
+}
+
+func TestPayOrderWaitsForProviderConfirmation(t *testing.T) {
+	repo := newMockOrderRepo()
+	svc := NewOrderService(repo, nil, testCatalog(), nil)
+	order, err := svc.CreateOrder(context.Background(), "user-1", shareddomain.CreateOrderRequest{
+		Items:         []shareddomain.OrderItemRequest{{ProductID: "prod-1", Quantity: 1}},
+		PaymentMethod: "mvola",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	paid, err := svc.PayOrder(context.Background(), order.ID, "user-1", "mvola", "0340000000", nil, false)
+	if err != nil {
+		t.Fatalf("pay: %v", err)
+	}
+	if paid.PaymentStatus != shareddomain.PaymentStatusPending {
+		t.Fatalf("payment_status before provider callback = %s, want pending", paid.PaymentStatus)
+	}
+	if paid.Status != shareddomain.OrderStatusPending || paid.PaidAt != nil {
+		t.Fatalf("order was marked settled before callback: status=%s paid_at=%v", paid.Status, paid.PaidAt)
+	}
+}
+
+func TestConfirmPaymentRejectsUnknownStatus(t *testing.T) {
+	repo := newMockOrderRepo()
+	svc := NewOrderService(repo, nil, testCatalog(), nil)
+	order, err := svc.CreateOrder(context.Background(), "user-1", shareddomain.CreateOrderRequest{
+		Items:         []shareddomain.OrderItemRequest{{ProductID: "prod-1", Quantity: 1}},
+		PaymentMethod: "mvola",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	if _, err := svc.ConfirmPayment(context.Background(), order.ID, "REF-TEST", "pending"); err == nil {
+		t.Fatal("expected unknown payment status to be rejected")
+	}
+	if repo.orders[order.ID].PaymentStatus != shareddomain.PaymentStatusPending {
+		t.Fatalf("payment_status changed after invalid callback: %s", repo.orders[order.ID].PaymentStatus)
 	}
 }

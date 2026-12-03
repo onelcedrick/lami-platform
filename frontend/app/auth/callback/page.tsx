@@ -20,8 +20,13 @@ function OAuthCallbackInner() {
       return;
     }
 
-    const accessToken = params.get("access_token");
-    const refreshToken = params.get("refresh_token");
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    const accessToken = fragment.get("access_token");
+    const refreshToken = fragment.get("refresh_token");
+
+    if (accessToken || refreshToken) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
 
     if (!accessToken || !refreshToken) {
       setError("Tokens manquants dans le callback OAuth");

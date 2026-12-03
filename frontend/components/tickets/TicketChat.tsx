@@ -90,67 +90,64 @@ export default function TicketChat({
   //    Avec backoff exponentiel en cas de déconnexion.
   // ============================================================
   useEffect(() => {
-    if (!ticketId) return;
+    if (!ticketId || !token) return;
 
-    let es: EventSource | null = null;
     let cancelled = false;
     let retryDelay = 2000;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
 
-    const tok =
-      typeof window !== "undefined"
-        ? localStorage.getItem("access_token") ||
-          (JSON.parse(localStorage.getItem("lami-auth") || "{}")?.state
-            ?.accessToken ?? null)
-        : null;
-
-    if (!tok) return;
-
-    const connect = () => {
+    const connect = async () => {
       if (cancelled) return;
-      const url = `${API_BASE}/api/v1/tickets/${ticketId}/stream?access_token=${encodeURIComponent(
-        tok
-      )}`;
-
       try {
-        es = new EventSource(url);
+        controller = new AbortController();
+        const response = await fetch(
+          `${API_BASE}/api/v1/tickets/${encodeURIComponent(ticketId)}/stream`,
+          { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal }
+        );
+        if (!response.ok || !response.body) throw new Error("Flux indisponible");
 
-        es.addEventListener("messages", (ev) => {
-          try {
-            const msgs = JSON.parse((ev as MessageEvent).data || "null");
-            if (Array.isArray(msgs)) {
-              onMessagesUpdated(msgs as ChatMessage[]);
+        retryDelay = 2000;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!cancelled) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() || "";
+          for (const frame of frames) {
+            if (frame.match(/^event:\s*(.+)$/m)?.[1] !== "messages") continue;
+            const data = frame
+              .split(/\r?\n/)
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).trim())
+              .join("\n");
+            try {
+              const msgs = JSON.parse(data || "null");
+              if (Array.isArray(msgs)) onMessagesUpdated(msgs as ChatMessage[]);
+            } catch {
+              // Ignore malformed SSE frames.
             }
-          } catch {
-            /* ignore */
           }
-          // Reset backoff dès qu'on reçoit un événement
-          retryDelay = 2000;
-        });
-
-        es.onerror = () => {
-          es?.close();
-          es = null;
-          if (cancelled) return;
-          // Backoff exponentiel : 2s → 4s → 8s → 16s → 30s max
-          retryTimer = setTimeout(connect, retryDelay);
-          retryDelay = Math.min(retryDelay * 2, 30000);
-        };
+        }
+        if (!cancelled) throw new Error("Flux termine");
       } catch {
-        // Si EventSource ne peut pas être créé, on retente avec backoff
-        retryTimer = setTimeout(connect, retryDelay);
-        retryDelay = Math.min(retryDelay * 2, 30000);
+        if (!cancelled) {
+          retryTimer = setTimeout(() => void connect(), retryDelay);
+          retryDelay = Math.min(retryDelay * 2, 30000);
+        }
       }
     };
 
-    connect();
-
+    void connect();
     return () => {
       cancelled = true;
-      es?.close();
       if (retryTimer) clearTimeout(retryTimer);
+      controller?.abort();
     };
-  }, [ticketId, onMessagesUpdated]);
+  }, [ticketId, token, onMessagesUpdated]);
 
   const uploadOne = async (file: File): Promise<ChatAttachment | null> => {
     const fd = new FormData();

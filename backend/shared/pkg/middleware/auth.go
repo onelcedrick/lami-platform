@@ -29,10 +29,6 @@ func AuthRequired(secret string) fiber.Handler {
 				token = parts[1]
 			}
 		}
-		// SSE / EventSource: token en query
-		if token == "" {
-			token = c.Query("access_token")
-		}
 		if token == "" {
 			return response.Unauthorized(c, "Token d'authentification requis")
 		}
@@ -71,9 +67,6 @@ func AuthRequiredWithRedis(secret string, redis *redisclient.Client) fiber.Handl
 			if len(parts) == 2 && strings.ToLower(parts[0]) == "bearer" {
 				token = parts[1]
 			}
-		}
-		if token == "" {
-			token = c.Query("access_token")
 		}
 		if token == "" {
 			return response.Unauthorized(c, "Token d'authentification requis")

@@ -8,7 +8,7 @@ import { useAuthStore } from "@/lib/store";
 import { Order } from "@/lib/types";
 import { formatAriary } from "@/lib/currency";
 import { logActivity } from "@/lib/analytics";
-import MobileMoneyModal from "@/components/orders/MobileMoneyModal";
+import MobileMoneyModal, { PayDeliveryInfo } from "@/components/orders/MobileMoneyModal";
 import {
   XIcon,
   PackageIcon,
@@ -134,9 +134,9 @@ export default function ClientOrdersPage() {
     else { setMessage({ type: "err", text: res.error || "Impossible d'annuler" }); }
   };
 
-  const handlePay = async (method: string, phone: string) => {
+  const handlePay = async (method: string, phone: string, delivery: PayDeliveryInfo) => {
     if (!payTarget) return;
-    const res = await api.payOrder(payTarget.id, { method, phone });
+    const res = await api.payOrder(payTarget.id, { method, phone, mode: delivery.mode, address: delivery.address });
     if (res.success) {
       void logActivity({ action: "payment_initiated", category: "order", message: `Paiement ${method}`, resource: "order", resource_id: payTarget.id });
       setMessage({
@@ -205,7 +205,8 @@ export default function ClientOrdersPage() {
             const count = itemsCount(o);
             const isPaid = o.payment_status === "paid";
             const isStore = o.payment_method === "store";
-            const canDownloadInvoice = isPaid || (isStore && o.status !== "cancelled");
+            // REGLE METIER : la facture n'est telechargeable qu'APRES paiement effectue
+            const canDownloadInvoice = isPaid;
             const providerLabel = PROVIDER_LABELS[o.payment_method || ""] || o.payment_method;
 
             return (
@@ -282,9 +283,9 @@ export default function ClientOrdersPage() {
                   </div>
                 </div>
 
-                {/* CORRECTION ICI : Affichage conditionnel Boutique vs Livraison */}
+                {/* Recuperation : boutique si pas d'adresse de livraison, sinon livraison */}
                 {isPaid && (
-                  o.payment_method === "store" ? (
+                  !(o as any).shipping_address?.street ? (
                     <div className="mt-3 flex items-start gap-2 rounded-lg bg-[var(--bg-muted)] p-3 dark:bg-zinc-800/50">
                       <CheckIcon size={14} className="mt-0.5 shrink-0 text-[var(--success)]" />
                       <p className="text-xs text-[var(--fg-secondary)]">

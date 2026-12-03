@@ -188,7 +188,15 @@ export const api = {
   cancelOrder: (id: string) =>
     request(`/api/v1/orders/${id}/cancel`, { method: "POST" }),
 
-  payOrder: (id: string, body: { method: string; phone?: string }) =>
+  payOrder: (
+    id: string,
+    body: {
+      method: string;
+      phone?: string;
+      mode?: "delivery" | "pickup";
+      address?: { street: string; city: string; phone?: string };
+    }
+  ) =>
     request(`/api/v1/orders/${id}/pay`, { method: "POST", body: JSON.stringify(body) }),
 
   configurePC: (body: { usage: string; budget: number }) =>

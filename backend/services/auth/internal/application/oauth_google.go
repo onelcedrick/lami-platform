@@ -221,7 +221,7 @@ func FrontendRedirectURL(frontendURL, accessToken, refreshToken string, errMsg s
 		return fmt.Sprintf("%s/login?oauth_error=%s", base, url.QueryEscape(errMsg))
 	}
 	return fmt.Sprintf(
-		"%s/auth/callback?access_token=%s&refresh_token=%s",
+		"%s/auth/callback#access_token=%s&refresh_token=%s",
 		base,
 		url.QueryEscape(accessToken),
 		url.QueryEscape(refreshToken),

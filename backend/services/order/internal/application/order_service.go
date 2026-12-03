@@ -246,6 +246,12 @@ func (s *OrderService) GetOrderByNumber(ctx context.Context, orderNumber string)
 }
 
 func (s *OrderService) GetUserOrders(ctx context.Context, userID string, page, limit int) ([]shareddomain.Order, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 50 {
+		limit = 20
+	}
 	// 1. Cache (uniquement page 1)
 	cacheKey := cacheUserOrdersPfx + userID + fmt.Sprintf(":p%d:l%d", page, limit)
 	if s.redis != nil && page == 1 {
@@ -286,10 +292,45 @@ func (s *OrderService) ListOrders(ctx context.Context, page, limit int, status s
 }
 
 func (s *OrderService) UpdateStatus(ctx context.Context, id string, status shareddomain.OrderStatus, paymentStatus shareddomain.PaymentStatus) (*shareddomain.Order, error) {
-	defer s.invalidateOrderCache(ctx, id, "")
 	order, err := s.orderRepo.FindByID(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	defer s.invalidateOrderCache(ctx, id, order.UserID)
+
+	// Mise a jour du SEUL payment_status (ex: admin valide un paiement boutique)
+	if status == "" {
+		if paymentStatus == "" {
+			return nil, errors.New("aucun changement demande")
+		}
+		switch paymentStatus {
+		case shareddomain.PaymentStatusPending, shareddomain.PaymentStatusPaid,
+			shareddomain.PaymentStatusFailed, shareddomain.PaymentStatusRefunded:
+		default:
+			return nil, fmt.Errorf("payment_status invalide : %s", paymentStatus)
+		}
+		if err := s.orderRepo.UpdateStatus(ctx, id, order.Status, paymentStatus); err != nil {
+			return nil, err
+		}
+		order.PaymentStatus = paymentStatus
+		if paymentStatus == shareddomain.PaymentStatusPaid && order.PaidAt == nil {
+			now := time.Now().UTC()
+			order.PaidAt = &now
+		}
+		order.UpdatedAt = time.Now().UTC()
+		if paymentStatus == shareddomain.PaymentStatusPaid {
+		s.publish(ctx, events.RoutingOrderPaid, events.OrderPaidEvent{
+				EventID:       uuid.New().String(),
+				OccurredAt:    time.Now().UTC(),
+				OrderID:       order.ID,
+				OrderNumber:   order.OrderNumber,
+				UserID:        order.UserID,
+				Items:         s.itemsToEvents(order.Items),
+				Total:         order.Total,
+				PaymentMethod: order.PaymentMethod,
+			})
+		}
+		return order, nil
 	}
 
 	validTransitions := map[shareddomain.OrderStatus][]shareddomain.OrderStatus{
@@ -358,7 +399,7 @@ func (s *OrderService) UpdateStatus(ctx context.Context, id string, status share
 		})
 	}
 	if paymentStatus == shareddomain.PaymentStatusPaid || status == shareddomain.OrderStatusConfirmed {
-		s.publish(ctx, events.RoutingOrderPaid, events.OrderPaidEvent{
+	s.publish(ctx, events.RoutingOrderPaid, events.OrderPaidEvent{
 			EventID:       uuid.New().String(),
 			OccurredAt:    time.Now().UTC(),
 			OrderID:       order.ID,
@@ -384,15 +425,28 @@ func (s *OrderService) CancelOrder(ctx context.Context, id, userID string) (*sha
 	if order.Status != shareddomain.OrderStatusPending && order.Status != shareddomain.OrderStatusConfirmed {
 		return nil, errors.New("cette commande ne peut plus etre annulee")
 	}
-	return s.UpdateStatus(ctx, id, shareddomain.OrderStatusCancelled, shareddomain.PaymentStatusRefunded)
+	// Remboursement uniquement si un paiement a reellement eu lieu
+	paymentStatus := shareddomain.PaymentStatus("")
+	if order.PaymentStatus == shareddomain.PaymentStatusPaid {
+		paymentStatus = shareddomain.PaymentStatusRefunded
+	}
+	return s.UpdateStatus(ctx, id, shareddomain.OrderStatusCancelled, paymentStatus)
 }
 
 // PayOrder - paiement client (mobile money / boutique)
-func (s *OrderService) PayOrder(ctx context.Context, id, userID, method, phone string) (*shareddomain.Order, error) {
+// address : adresse de livraison renseignee au paiement (mobile money)
+// pickup  : le client recupere sa commande en boutique
+func (s *OrderService) PayOrder(ctx context.Context, id, userID, method, phone string, address *shareddomain.Address, pickup bool) (*shareddomain.Order, error) {
 	defer s.invalidateOrderCache(ctx, id, userID)
+	method = strings.ToLower(strings.TrimSpace(method))
+	switch method {
+	case "store", "mvola", "orange_money", "orange", "airtel_money", "airtel":
+	default:
+		return nil, errors.New("methode de paiement invalide")
+	}
 	order, err := s.orderRepo.FindByID(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("commande introuvable")
 	}
 	if order.UserID != userID {
 		return nil, errors.New("acces refuse")
@@ -401,14 +455,7 @@ func (s *OrderService) PayOrder(ctx context.Context, id, userID, method, phone s
 		return nil, errors.New("commande annulee")
 	}
 	if order.PaymentStatus == shareddomain.PaymentStatusPaid {
-		return nil, errors.New("commande deja payee")
-	}
-
-	switch method {
-	case "mvola", "orange_money", "airtel_money", "store", "mobile_money":
-		// ok
-	default:
-		return nil, errors.New("methode de paiement invalide")
+		return order, nil // Deja payee
 	}
 
 	order.PaymentMethod = method
@@ -420,37 +467,32 @@ func (s *OrderService) PayOrder(ctx context.Context, id, userID, method, phone s
 		}
 	}
 
-	// Boutique : confirmation immédiate sans référence paiement
-	// Mobile Money : simulation validée (en prod → webhook opérateur)
-	// Boutique : confirmation immédiate (le client paiera sur place)
-	if method == "store" {
-		order.PaymentStatus = shareddomain.PaymentStatusPaid
-		order.Status = shareddomain.OrderStatusConfirmed
-		order.PaymentReference = generatePaymentReference("store")
-		now := time.Now().UTC()
-		order.PaidAt = &now
-	} else {
-		// mvola / orange_money / airtel_money / mobile_money
-		ref := generatePaymentReference(method)
-		now := time.Now().UTC()
-		order.PaymentStatus = shareddomain.PaymentStatusPaid
-		order.Status = shareddomain.OrderStatusConfirmed
-		order.PaymentReference = ref
-		order.PaidAt = &now
-
-		s.publish(ctx, events.RoutingOrderPaid, events.OrderPaidEvent{
-			EventID:       uuid.New().String(),
-			OccurredAt:    now,
-			OrderID:       order.ID,
-			OrderNumber:   order.OrderNumber,
-			UserID:        order.UserID,
-			Items:         s.itemsToEvents(order.Items),
-			Total:         order.Total,
-			PaymentMethod: method,
-		})
+	if address != nil && address.Street != "" {
+		order.ShippingAddress = *address
 	}
-	order.UpdatedAt = time.Now().UTC()
+	if pickup {
+		if order.Notes == "" {
+			order.Notes = "Recuperation en boutique"
+		} else {
+			order.Notes = order.Notes + " | Recuperation en boutique"
+		}
+	}
 
+	// 1. Paiement en boutique : en attente de validation par l'admin
+	if method == "store" {
+		order.Status = shareddomain.OrderStatusPending
+		order.PaymentStatus = shareddomain.PaymentStatusPending
+		if err := s.orderRepo.Update(ctx, order); err != nil {
+			return nil, err
+		}
+		return order, nil
+	}
+
+	// Le paiement est confirme uniquement par le retour authentifie de l'operateur.
+	ref := generatePaymentReference(method)
+	order.PaymentStatus = shareddomain.PaymentStatusPending
+	order.Status = shareddomain.OrderStatusPending
+	order.PaymentReference = ref
 	if err := s.orderRepo.Update(ctx, order); err != nil {
 		return nil, err
 	}
@@ -491,6 +533,10 @@ func (s *OrderService) GetStats(ctx context.Context, days int) (*shareddomain.Or
 // ConfirmPayment — webhook operateur Mobile Money (MVola / Orange / Airtel)
 // ou confirmation admin. Publie order.paid.
 func (s *OrderService) ConfirmPayment(ctx context.Context, orderID, providerRef, status string) (*shareddomain.Order, error) {
+	st := strings.ToLower(strings.TrimSpace(status))
+	if st != "success" && st != "failed" {
+		return nil, fmt.Errorf("statut de paiement invalide : %s", status)
+	}
 	order, err := s.orderRepo.FindByID(ctx, orderID)
 	if err != nil {
 		order, err = s.orderRepo.FindByOrderNumber(ctx, orderID)
@@ -498,15 +544,21 @@ func (s *OrderService) ConfirmPayment(ctx context.Context, orderID, providerRef,
 			return nil, errors.New("commande introuvable")
 		}
 	}
+	// Le webhook operateur change le statut : invalider les caches associes
+	defer s.invalidateOrderCache(ctx, order.ID, order.UserID)
 	if order.PaymentStatus == shareddomain.PaymentStatusPaid {
 		return order, nil
 	}
-	st := strings.ToLower(status)
-	if st == "failed" || st == "cancelled" || st == "rejected" {
+	if st == "failed" {
 		order.PaymentStatus = shareddomain.PaymentStatusFailed
 		order.UpdatedAt = time.Now().UTC()
-		_ = s.orderRepo.Update(ctx, order)
+		if err := s.orderRepo.Update(ctx, order); err != nil {
+			return nil, err
+		}
 		return order, nil
+	}
+	if order.Status == shareddomain.OrderStatusCancelled {
+		return nil, errors.New("commande annulee : paiement refuse")
 	}
 	// success
 	if providerRef != "" {
@@ -544,14 +596,10 @@ func (s *OrderService) GenerateInvoice(ctx context.Context, orderID string) (*sh
 	if order.InvoiceNumber != "" {
 		return order, nil
 	}
-	// Autoriser la facture si :
-	// - paiement confirme (Mobile Money), OU
-	// - paiement en boutique (le client peut previsualiser avant validation admin)
-	canGenerate := order.PaymentStatus == shareddomain.PaymentStatusPaid ||
-		order.PaymentMethod == "store"
-
-	if !canGenerate {
-		return nil, errors.New("facture disponible uniquement apres paiement")
+	// REGLE METIER : la facture n'est disponible qu'APRES paiement effectue,
+	// quel que soit le mode (mobile money ou boutique).
+	if order.PaymentStatus != shareddomain.PaymentStatusPaid {
+		return nil, errors.New("facture disponible uniquement apres paiement effectue")
 	}
 	order.InvoiceNumber = fmt.Sprintf("FAC-%s-%s", time.Now().Format("20060102"), order.OrderNumber[len(order.OrderNumber)-8:])
 	order.UpdatedAt = time.Now().UTC()
@@ -635,7 +683,10 @@ func (s *OrderService) invalidateOrderCache(ctx context.Context, orderID, userID
 	}
 	keys := []string{cacheOrderPrefix + orderID}
 	if userID != "" {
-		keys = append(keys, cacheUserOrdersPfx+userID)
+		// Les cles reelles portent un suffixe ":p<page>:l<limit>" -> pattern wildcard
+		raw := s.redis.Raw()
+		userKeys, _ := raw.Keys(ctx, cacheUserOrdersPfx+userID+":*").Result()
+		keys = append(keys, userKeys...)
 	}
 	_ = s.redis.Del(ctx, keys...)
 

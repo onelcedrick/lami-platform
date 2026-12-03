@@ -93,6 +93,9 @@ func (r *MongoOrderRepository) UpdateStatus(ctx context.Context, id string, stat
 	}
 	if paymentStatus != "" {
 		update["$set"].(bson.M)["payment_status"] = paymentStatus
+		if paymentStatus == shareddomain.PaymentStatusPaid {
+			update["$set"].(bson.M)["paid_at"] = time.Now().UTC()
+		}
 	}
 	res, err := r.collection.UpdateOne(ctx, bson.M{"_id": id}, update)
 	if err != nil {

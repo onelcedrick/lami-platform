@@ -21,9 +21,6 @@ func SetupRoutes(
 	// Sante des 9 services
 	api.Get("/health/services", liveHandler.HealthAll)
 
-	// SSE stream temps reel
-	api.Get("/stream", liveHandler.Stream)
-
 	// KPIs temps reel
 	api.Get("/kpi", liveHandler.KPI)
 
@@ -41,6 +38,7 @@ func SetupRoutes(
 
 	// Admin uniquement
 	admin := api.Group("", middleware.AuthRequired(jwtSecret), middleware.RoleRequired("admin", "super_admin"))
+	admin.Get("/stream", liveHandler.Stream)
 	admin.Get("/visitors", handler.VisitorSummary)
 	admin.Get("/events", handler.ListActivities)
 }
