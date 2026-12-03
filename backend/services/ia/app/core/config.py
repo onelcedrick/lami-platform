@@ -84,7 +84,7 @@ class Settings(BaseSettings):
     )
 
     # ---- Auth ----
-    jwt_secret: str = "change-me-in-production"
+    jwt_secret: str = "lami-super-secret-key-change-in-production-2026"
     jwt_algorithm: str = "HS256"
 
     # ---- RAG ----

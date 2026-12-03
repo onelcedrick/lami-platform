@@ -1,6 +1,7 @@
 package infrastructure
 
 import (
+	"regexp"
 	"context"
 	"math"
 	"sort"
@@ -111,15 +112,16 @@ func (r *MongoProductRepository) List(ctx context.Context, filter shareddomain.P
 		query["price"] = priceQ
 	}
 	if filter.Search != "" {
+		escapedSearch := regexp.QuoteMeta(filter.Search)
 		query["$or"] = []bson.M{
-			{"name": bson.M{"$regex": filter.Search, "$options": "i"}},
-			{"slug": bson.M{"$regex": filter.Search, "$options": "i"}},
-			{"short_description": bson.M{"$regex": filter.Search, "$options": "i"}},
-			{"description": bson.M{"$regex": filter.Search, "$options": "i"}},
-			{"brand": bson.M{"$regex": filter.Search, "$options": "i"}},
-			{"sku": bson.M{"$regex": filter.Search, "$options": "i"}},
-			{"tags": bson.M{"$elemMatch": bson.M{"$regex": filter.Search, "$options": "i"}}},
-			{"usage_tags": bson.M{"$elemMatch": bson.M{"$regex": filter.Search, "$options": "i"}}},
+			{"name": bson.M{"$regex": escapedSearch, "$options": "i"}},
+			{"slug": bson.M{"$regex": escapedSearch, "$options": "i"}},
+			{"short_description": bson.M{"$regex": escapedSearch, "$options": "i"}},
+			{"description": bson.M{"$regex": escapedSearch, "$options": "i"}},
+			{"brand": bson.M{"$regex": escapedSearch, "$options": "i"}},
+			{"sku": bson.M{"$regex": escapedSearch, "$options": "i"}},
+			{"tags": bson.M{"$elemMatch": bson.M{"$regex": escapedSearch, "$options": "i"}}},
+			{"usage_tags": bson.M{"$elemMatch": bson.M{"$regex": escapedSearch, "$options": "i"}}},
 		}
 	}
 	if len(filter.UsageTags) > 0 {
@@ -397,7 +399,7 @@ func (r *MongoDiscountRepository) ListActive(ctx context.Context) ([]shareddomai
 			{"$or": []bson.M{{"ends_at": nil}, {"ends_at": bson.M{"$gte": now}}}},
 		},
 	}
-	cursor, err := r.collection.Find(ctx, filter)
+	cursor, err := r.collection.Find(ctx, filter, options.Find().SetLimit(100))
 	if err != nil {
 		return nil, err
 	}

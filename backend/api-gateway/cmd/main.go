@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"bufio"
 	"bytes"
 	"context"
@@ -42,6 +43,24 @@ func main() {
 		Format: "[${time}] ${status} - ${method} ${path} (${latency})\n",
 	}))
 	app.Use(middleware.SecureCORS())
+	// ✅ AUDIT TRAIL : Log de TOUTES les requêtes (Anonymes ou Auth)
+	app.Use(func(c *fiber.Ctx) error {
+		start := time.Now()
+		err := c.Next()
+		duration := time.Since(start)
+		
+		// Log console
+		fmt.Printf("[AUDIT] %s %s - HTTP %d (%dms) | IP: %s | UA: %s\n", 
+			c.Method(), 
+			c.Path(), 
+			c.Response().StatusCode(), 
+			duration.Milliseconds(), 
+			c.IP(), 
+			c.Get("User-Agent"),
+		)
+		
+		return err
+	})
 	app.Use(metrics.Middleware("gateway"))
 	app.Use(middleware.RateLimit(cfg.RateLimit))
 	app.Use(limiter.New(limiter.Config{

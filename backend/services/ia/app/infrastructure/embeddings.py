@@ -104,13 +104,16 @@ class EmbeddingService:
         return self.embed([text])[0]
 
     def _hash_embed(self, text: str) -> np.ndarray:
-        """Embedding déterministe simple (offline / fallback)."""
+        """Embedding déterministe (offline / fallback)."""
+        import hashlib
         vec = np.zeros(self._dim, dtype=np.float32)
         tokens = text.lower().split()
         if not tokens:
             return vec
         for i, tok in enumerate(tokens):
-            h = hash(tok) % self._dim
+            # Utilisation de blake2b pour garantir un hash stable entre redémarrages
+            digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest()
+            h = int.from_bytes(digest, "little") % self._dim
             vec[h] += 1.0 + (i % 7) * 0.01
         norm = np.linalg.norm(vec)
         if norm > 0:

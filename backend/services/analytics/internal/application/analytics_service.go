@@ -97,7 +97,18 @@ func (s *AnalyticsService) GetOnlineCount(ctx context.Context) (int64, error) {
 	date := todayUTC()
 	pattern := onlinePrefix + date + ":*"
 	raw := s.redis.Raw()
-	keys, err := raw.Keys(ctx, pattern).Result()
+	var keys []string
+		var cursor uint64
+		var err error
+		for {
+			var k []string
+			var c uint64
+			k, c, err = raw.Scan(ctx, cursor, pattern, 100).Result()
+			if err != nil { break }
+			keys = append(keys, k...)
+			cursor = c
+			if cursor == 0 { break }
+		}
 	if err != nil {
 		return 0, err
 	}

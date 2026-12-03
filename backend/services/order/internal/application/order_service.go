@@ -685,14 +685,28 @@ func (s *OrderService) invalidateOrderCache(ctx context.Context, orderID, userID
 	if userID != "" {
 		// Les cles reelles portent un suffixe ":p<page>:l<limit>" -> pattern wildcard
 		raw := s.redis.Raw()
-		userKeys, _ := raw.Keys(ctx, cacheUserOrdersPfx+userID+":*").Result()
+		var userKeys []string
+		var cursor uint64
+		for {
+			k, c, _ := raw.Scan(ctx, cursor, cacheUserOrdersPfx+userID+":*", 100).Result()
+			userKeys = append(userKeys, k...)
+			cursor = c
+			if cursor == 0 { break }
+		}
 		keys = append(keys, userKeys...)
 	}
 	_ = s.redis.Del(ctx, keys...)
 
 	// Invalider aussi les stats
 	raw := s.redis.Raw()
-	keys2, _ := raw.Keys(ctx, cacheStatsPrefix+"*").Result()
+	var keys2 []string
+		var cursor2 uint64
+		for {
+			k, c, _ := raw.Scan(ctx, cursor2, cacheStatsPrefix+"*", 100).Result()
+			keys2 = append(keys2, k...)
+			cursor2 = c
+			if cursor2 == 0 { break }
+		}
 	if len(keys2) > 0 {
 		_ = s.redis.Del(ctx, keys2...)
 	}

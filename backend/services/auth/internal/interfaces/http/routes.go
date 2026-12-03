@@ -9,9 +9,9 @@ func SetupRoutes(app *fiber.App, handler *AuthHandler, jwtSecret string) {
 	api := app.Group("/api/v1/auth")
 
 	api.Get("/health", handler.Health)
-	api.Post("/register", handler.Register)
-	api.Post("/login", handler.Login)
-	api.Post("/refresh", handler.Refresh)
+	api.Post("/register", middleware.RateLimit(10), handler.Register)
+	api.Post("/login", middleware.RateLimit(10), handler.Login)
+	api.Post("/refresh", middleware.RateLimit(20), handler.Refresh)
 	api.Get("/google", handler.GoogleLogin)
 	api.Get("/google/callback", handler.GoogleCallback)
 	api.Get("/google/status", handler.GoogleStatus)

@@ -80,7 +80,18 @@ func (s *CatalogService) invalidateProductCache(ctx context.Context, productID s
 		cacheListPrefix + "*",
 	}
 	for _, pattern := range patterns {
-		keys, err := raw.Keys(ctx, pattern).Result()
+		var keys []string
+		var cursor uint64
+		var err error
+		for {
+			var k []string
+			var c uint64
+			k, c, err = raw.Scan(ctx, cursor, pattern, 100).Result()
+			if err != nil { break }
+			keys = append(keys, k...)
+			cursor = c
+			if cursor == 0 { break }
+		}
 		if err == nil && len(keys) > 0 {
 			_ = s.redis.Del(ctx, keys...)
 		}
