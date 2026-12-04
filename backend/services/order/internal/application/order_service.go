@@ -488,14 +488,33 @@ func (s *OrderService) PayOrder(ctx context.Context, id, userID, method, phone s
 		return order, nil
 	}
 
-	// Le paiement est confirme uniquement par le retour authentifie de l'operateur.
+	// 2. Paiement Mobile Money (Simulation pour la démo)
+	// En production, on attendrait le webhook de l'opérateur.
+	// Ici, on simule un succès immédiat.
 	ref := generatePaymentReference(method)
-	order.PaymentStatus = shareddomain.PaymentStatusPending
-	order.Status = shareddomain.OrderStatusPending
+	order.PaymentStatus = shareddomain.PaymentStatusPaid
+	order.Status = shareddomain.OrderStatusConfirmed
 	order.PaymentReference = ref
+	
+	now := time.Now().UTC()
+	order.PaidAt = &now
+
 	if err := s.orderRepo.Update(ctx, order); err != nil {
 		return nil, err
 	}
+
+	// Publier l'événement pour le service de notification (email)
+	s.publish(ctx, events.RoutingOrderPaid, events.OrderPaidEvent{
+		EventID:       uuid.New().String(),
+		OccurredAt:    now,
+		OrderID:       order.ID,
+		OrderNumber:   order.OrderNumber,
+		UserID:        order.UserID,
+		Items:         s.itemsToEvents(order.Items),
+		Total:         order.Total,
+		PaymentMethod: order.PaymentMethod,
+	})
+
 	return order, nil
 }
 

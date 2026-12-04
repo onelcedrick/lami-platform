@@ -94,6 +94,11 @@ export const api = {
 
   getSimilarProducts: (id: string, limit = 4) =>
     request(`/api/v1/catalog/products/${id}/similar?limit=${limit}`),
+  ingestKnowledge: (body: { documents: any[] }) =>
+    request("/api/v1/ia/knowledge/ingest", { method: "POST", body: JSON.stringify(body) }),
+  listKnowledge: () => request("/api/v1/ia/knowledge/documents"),
+  deleteKnowledge: (id: string) => request(`/api/v1/ia/knowledge/documents/${id}`, { method: "DELETE" }),
+
   getProductReviews: (id: string) => request(`/api/v1/catalog/products/${id}/reviews`),
   addProductReview: (id: string, body: { rating: number; comment: string; user_name: string }) =>
     request(`/api/v1/catalog/products/${id}/reviews`, { method: "POST", body: JSON.stringify(body) }),

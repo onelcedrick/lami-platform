@@ -234,7 +234,7 @@ async def rag_search(body: SearchRequest):
 # ============================================================
 # Base de connaissance
 # ============================================================
-@router.post("/knowledge/ingest", response_model=IngestResponse)
+@router.post("/knowledge/ingest")
 async def ingest_documents(
     body: IngestRequest,
     user: CurrentUser = Depends(require_user),
@@ -243,7 +243,8 @@ async def ingest_documents(
         raise HTTPException(status_code=403, detail="Acces admin requis")
     store = await get_vector_store()
     ids = await store.ingest(body.documents)
-    return IngestResponse(ingested=len(ids), ids=ids)
+    # ✅ On renvoie le format standard attendu par le frontend
+    return {"success": True, "data": {"ingested": len(ids), "ids": ids}}
 
 
 @router.get("/knowledge/documents")

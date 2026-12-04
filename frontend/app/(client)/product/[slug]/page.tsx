@@ -926,7 +926,25 @@ export default function ProductDetailPage() {
     });
     if (res.success) {
       setReviewComment("");
+      
+      // ✅ Mise à jour instantanée du produit (Note et Nombre d'avis)
+      if (product) {
+        const currentCount = product.review_count || 0;
+        const currentRating = product.rating || 0;
+        const newCount = currentCount + 1;
+        // Recalcul de la moyenne : (Note actuelle * Nombre actuel + Nouvelle note) / Nouveau nombre
+        const newRating = ((currentRating * currentCount) + reviewRating) / newCount;
+
+        setProduct({
+          ...product,
+          review_count: newCount,
+          rating: newRating
+        });
+      }
+      
       setReviewRating(5);
+
+      // Récupération de la liste mise à jour (pour afficher le nouvel avis dans la liste)
       const updated = await api.getProductReviews(product.id);
       if (updated.success) setReviews(updated.data || []);
     }

@@ -74,7 +74,7 @@ async def run_all(
     async with EvalRunner(base_url=base_url) as runner:
         # Vérifie le health
         health = await runner.health()
-        print(f"\n🏥 Health check: {health}\n")
+        print(f"\n[HEALTH] Health check: {health}\n")
 
         for i, q in enumerate(questions, 1):
             qid = q.get("id", "?")
@@ -84,7 +84,7 @@ async def run_all(
             result = await evaluate_one(runner, q)
             results.append(result)
 
-            status_emoji = "✅" if result.score >= 0.75 else "⚠️" if result.score >= 0.4 else "❌"
+            status_emoji = "[PASS]" if result.score >= 0.75 else "⚠️" if result.score >= 0.4 else "[FAIL]"
             print(
                 f"{status_emoji} score={result.score:.2f} "
                 f"({result.latency_ms} ms, mode={result.mode_actual})"
@@ -130,7 +130,7 @@ def build_md_report(report: dict) -> str:
     g = report["global_stats"]
     lines: list[str] = []
 
-    lines.append(f"# 📊 Rapport d'évaluation — L'AMI Assistant IA\n")
+    lines.append(f"# [STATS] Rapport d'évaluation — L'AMI Assistant IA\n")
     lines.append(f"**Date** : {report['generated_at']}  ")
     lines.append(f"**Endpoint** : `{report['base_url']}`  ")
     lines.append(f"**Questions** : {report['total_questions']}\n")
@@ -179,7 +179,7 @@ def build_md_report(report: dict) -> str:
     # ====== Erreurs ======
     failed = [r for r in report["results"] if r["score"] < 0.5]
     if failed:
-        lines.append("## ❌ Questions échouées (score < 0.5)\n")
+        lines.append("## [FAIL] Questions échouées (score < 0.5)\n")
         for r in failed:
             lines.append(f"### `{r['question_id']}` — {r['question']}")
             lines.append(f"- **Score** : {r['score']:.2f}")
@@ -192,7 +192,7 @@ def build_md_report(report: dict) -> str:
             lines.append("")
 
     # ====== Conclusion ======
-    lines.append("## ✅ Conclusion\n")
+    lines.append("## [PASS] Conclusion\n")
     lines.append(f"- **Score global** : {g['score_mean']:.3f} / 1.0")
     lines.append(f"- **Pass rate** : {g['pass_rate']*100:.1f}%")
     lines.append(f"- **Latence médiane** : {g['latency_p50']} ms")
@@ -254,7 +254,7 @@ async def main() -> int:
     args = parse_args()
 
     print("╔══════════════════════════════════════════════╗")
-    print("║   📊 ÉVALUATION GOLDEN SET — L'AMI IA       ║")
+    print("║   [STATS] ÉVALUATION GOLDEN SET — L'AMI IA       ║")
     print("╚══════════════════════════════════════════════╝")
 
     questions = load_golden_set()
@@ -269,10 +269,10 @@ async def main() -> int:
         print(f"🔢 Limite : {len(questions)} questions")
 
     if not questions:
-        print("❌ Aucune question à évaluer.")
+        print("[FAIL] Aucune question à évaluer.")
         return 1
 
-    print(f"\n🚀 Démarrage de l'évaluation ({len(questions)} questions)...\n")
+    print(f"\n[DEMARRAGE] Démarrage de l'évaluation ({len(questions)} questions)...\n")
 
     results = await run_all(questions, args.base_url, args.delay)
 
@@ -280,7 +280,7 @@ async def main() -> int:
     report = build_json_report(results, args.base_url)
 
     print("\n" + "=" * 60)
-    print("📊 RÉSULTATS GLOBAUX")
+    print("[STATS] RÉSULTATS GLOBAUX")
     print("=" * 60)
     g = report["global_stats"]
     print(f"  Score moyen      : {g['score_mean']:.3f}")
@@ -306,8 +306,8 @@ async def main() -> int:
         with open(md_path, "w", encoding="utf-8") as f:
             f.write(build_md_report(report))
 
-        print(f"\n💾 Rapport JSON  : {json_path}")
-        print(f"💾 Rapport MD    : {md_path}")
+        print(f"\n[SAUVEGARDE] Rapport JSON  : {json_path}")
+        print(f"[SAUVEGARDE] Rapport MD    : {md_path}")
 
     # Code de retour
     return 0 if g["pass_rate"] >= 0.7 else 2
