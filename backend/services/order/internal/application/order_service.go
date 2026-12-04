@@ -661,24 +661,42 @@ func (s *OrderService) BuildInvoicePDF(ctx context.Context, orderID string) ([]b
 	if err != nil {
 		return nil, "", err
 	}
-	lines := make([][3]string, 0, len(order.Items))
+	
+	// On prépare les lignes pour le PDF
+	lines := make([]pdf.InvoiceLine, 0, len(order.Items))
 	for _, it := range order.Items {
-		lines = append(lines, [3]string{
-			it.ProductName,
-			fmt.Sprintf("%d", it.Quantity),
-			fmt.Sprintf("%.0f", it.TotalPrice),
+		lines = append(lines, pdf.InvoiceLine{
+			Name:      it.ProductName,
+			Quantity:  it.Quantity,
+			UnitPrice: it.UnitPrice,
+			Total:     it.TotalPrice,
 		})
 	}
-	data := pdf.SimpleInvoice(
-		"FACTURE L'AMI",
-		"L'AMI - Assistance Informatique, Fianarantsoa",
-		order.InvoiceNumber,
-		order.OrderNumber,
-		order.CreatedAt.Format("2006-01-02"),
-		lines,
-		fmt.Sprintf("%.0f", order.Total),
-	)
-	return data, order.InvoiceNumber + ".pdf", nil
+	
+	// On prépare l'adresse
+	addressStr := ""
+	isPickup := strings.Contains(strings.ToLower(order.Notes), "retrait en boutique")
+	if order.ShippingAddress.Street != "" {
+		addressStr = fmt.Sprintf("%s, %s", order.ShippingAddress.Street, order.ShippingAddress.City)
+	}
+
+	data := pdf.InvoiceData{
+		Title:         "FACTURE L'AMI",
+		ShopName:      "L'AMI - Assistance & Maintenance",
+		ShopAddress:   "Toamasina, Madagascar",
+		InvoiceNumber: order.InvoiceNumber,
+		OrderNumber:   order.OrderNumber,
+		Date:          order.CreatedAt.Format("02/01/2006"),
+		ClientName:    order.ShippingAddress.Street, // Si tu as un champ Nom dans l'order, mets-le ici
+		PaymentMethod: order.PaymentMethod,
+		IsPickup:      isPickup,
+		Address:       addressStr,
+		Lines:         lines,
+		Total:         order.Total,
+	}
+	
+	pdfBytes := pdf.GenerateInvoice(data)
+	return pdfBytes, order.InvoiceNumber + ".pdf", nil
 }
 
 
